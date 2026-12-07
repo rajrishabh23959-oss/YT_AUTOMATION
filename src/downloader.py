@@ -32,10 +32,8 @@ def read_links_file(links_path: Path) -> list[str]:
 
 
 def build_ytdlp_base_opts(cookies_path: Path | None = None) -> dict[str, Any]:
-    """Return shared yt-dlp options with optional `credentials/cookies.txt` and player_client."""
-    opts: dict[str, Any] = {
-        "extractor_args": {"youtube": {"player_client": ["web", "android"]}},
-    }
+    """Return shared yt-dlp options with optional `credentials/cookies.txt`."""
+    opts: dict[str, Any] = {}
     cookie_file = cookies_path or Path("credentials/cookies.txt")
     if cookie_file.exists():
         opts["cookiefile"] = str(cookie_file)
@@ -47,7 +45,7 @@ def download_video_mp4(
 ) -> Path:
     """Download `url` as an MP4 into `output_dir` using `yt-dlp`."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    ydl_opts: dict[str, Any] = {
+    base_opts: dict[str, Any] = {
         **build_ytdlp_base_opts(cookies_path),
         "format": (
             "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/"
@@ -63,11 +61,29 @@ def download_video_mp4(
     }
 
     logger.info("Downloading video via yt-dlp: %s", url)
-    with yt_dlp.YoutubeDL(ydl_opts) as ydl:
-        info = ydl.extract_info(url, download=True)
-        if not info:
-            raise RuntimeError(f"yt-dlp returned empty info for {url}")
-        raw_filename = Path(ydl.prepare_filename(info))
+    attempts: list[dict[str, Any]] = [
+        base_opts,
+        {**base_opts, "extractor_args": {"youtube": {"player_client": ["tv", "web"]}}},
+    ]
+    last_exc: Exception | None = None
+    raw_filename: Path | None = None
+    for idx, ydl_opts in enumerate(attempts):
+        try:
+            with yt_dlp.YoutubeDL(ydl_opts) as ydl:
+                info = ydl.extract_info(url, download=True)
+                if not info:
+                    raise RuntimeError(f"yt-dlp returned empty info for {url}")
+                raw_filename = Path(ydl.prepare_filename(info))
+                break
+        except Exception as exc:
+            last_exc = exc
+            if idx == 0:
+                logger.warning("Default yt-dlp client failed (%s); retrying with tv/web client...", exc)
+            else:
+                raise last_exc
+
+    if raw_filename is None:
+        raise RuntimeError(f"yt-dlp failed for {url}: {last_exc}")
 
     mp4_path = raw_filename.with_suffix(".mp4")
     if mp4_path.exists():
