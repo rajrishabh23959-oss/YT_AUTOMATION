@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import logging
+import random
 import shutil
 import signal
 import sys
@@ -18,12 +19,12 @@ from src.clip_selector import select_viral_clips
 from src.config import Config, check_ffmpeg, load_config, setup_logging
 from src.db import StateDB
 from src.downloader import download_urls, process_links_file, read_links_file
-from src.pixabay_fetcher import fetch_pixabay_clip
+from src.image_generator import generate_scene_image
 from src.scheduler import UploadScheduler, calculate_next_available_slot
 from src.script_generator import generate_viral_script, save_processed_topic
 from src.thumbnail_generator import generate_thumbnail
 from src.transcriber import transcribe_video
-from src.video_editor import render_faceless_short, render_short_clip
+from src.video_editor import render_sheru_short, render_short_clip
 from src.video_finder import (
     extract_youtube_id,
     load_processed_ids,
@@ -244,8 +245,7 @@ def run_auto_daily(config: Config, db: StateDB, scheduler: UploadScheduler) -> i
         return 0
 
     logger.info(
-        "--auto-daily: generating 1 original Faceless Short (niches='%s', voice=%s)",
-        config.niche_topics,
+        "--auto-daily: generating 1 Sheru Bhai 3D Short (voice=%s)",
         config.tts_voice,
     )
     script = generate_viral_script(
@@ -255,18 +255,17 @@ def run_auto_daily(config: Config, db: StateDB, scheduler: UploadScheduler) -> i
         processed_ids_path=config.processed_ids_file,
     )
 
-    used_pixabay_ids: set[int] = set()
+    story_seed = random.randint(1000, 999999)
     scene_assets: list[tuple[Path, VoiceoverTrack]] = []
     uploaded = 0
 
     with tempfile.TemporaryDirectory(prefix="yt_daily_") as tmp_str:
         tmp_dir = Path(tmp_str)
         for idx, scene in enumerate(script.scenes, start=1):
-            broll_path = fetch_pixabay_clip(
-                query=scene.pexels_query,
-                api_key=config.pixabay_api_key,
-                output_path=tmp_dir / f"broll_{idx:02d}.mp4",
-                used_video_ids=used_pixabay_ids,
+            img_path = generate_scene_image(
+                prompt=scene.image_prompt,
+                output_path=tmp_dir / f"scene_{idx:02d}.jpg",
+                seed=story_seed + idx,
             )
             vo_track = generate_voiceover(
                 text=scene.spoken_text,
@@ -274,9 +273,9 @@ def run_auto_daily(config: Config, db: StateDB, scheduler: UploadScheduler) -> i
                 voice=config.tts_voice,
                 rate="+10%",
             )
-            scene_assets.append((broll_path, vo_track))
+            scene_assets.append((img_path, vo_track))
 
-        short_path = render_faceless_short(
+        short_path = render_sheru_short(
             scene_assets=scene_assets,
             topic_id=script.topic_id,
             title=script.title,
