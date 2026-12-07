@@ -93,9 +93,17 @@ def upload_thumbnail(youtube: Any, video_id: str, thumbnail_path: Path | None) -
         return False
 
 
+BROWSER_HEADERS = {
+    "User-Agent": (
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36"
+    )
+}
+
+
 def _verify_direct_mp4_url(url: str) -> None:
     """Verify via HEAD that `url` points to a real MP4 (>100KB, not text/html)."""
-    resp = requests.head(url, allow_redirects=True, timeout=15)
+    resp = requests.head(url, headers=BROWSER_HEADERS, allow_redirects=True, timeout=15)
     resp.raise_for_status()
     content_type = resp.headers.get("Content-Type", "").lower()
     content_length = int(resp.headers.get("Content-Length", "0") or 0)
@@ -107,36 +115,69 @@ def _verify_direct_mp4_url(url: str) -> None:
         )
 
 
+def _upload_uguu(file_path: Path) -> str:
+    with file_path.open("rb") as fh:
+        resp = requests.post(
+            "https://uguu.se/upload",
+            headers=BROWSER_HEADERS,
+            files={"files[]": (file_path.name, fh, "video/mp4")},
+            timeout=120,
+        )
+    resp.raise_for_status()
+    files = resp.json().get("files") or []
+    url = str(files[0].get("url", "")).strip() if files else ""
+    if not url.startswith("http"):
+        raise RuntimeError(f"Unexpected uguu.se response: {resp.text[:200]}")
+    return url
+
+
+def _upload_tmpfiles(file_path: Path) -> str:
+    with file_path.open("rb") as fh:
+        resp = requests.post(
+            "https://tmpfiles.org/api/v1/upload",
+            headers=BROWSER_HEADERS,
+            files={"file": (file_path.name, fh, "video/mp4")},
+            timeout=120,
+        )
+    resp.raise_for_status()
+    raw_url = str(resp.json().get("data", {}).get("url", "")).strip()
+    if not raw_url.startswith("http"):
+        raise RuntimeError(f"Unexpected tmpfiles.org response: {resp.text[:200]}")
+    if raw_url.startswith("http://"):
+        raw_url = "https://" + raw_url[len("http://"):]
+    if "tmpfiles.org/dl/" not in raw_url:
+        raw_url = raw_url.replace("tmpfiles.org/", "tmpfiles.org/dl/", 1)
+    return raw_url
+
+
+def _upload_0x0(file_path: Path) -> str:
+    with file_path.open("rb") as fh:
+        resp = requests.post(
+            "https://0x0.st",
+            headers=BROWSER_HEADERS,
+            files={"file": (file_path.name, fh, "video/mp4")},
+            timeout=120,
+        )
+    resp.raise_for_status()
+    url = resp.text.strip()
+    if not url.startswith("http"):
+        raise RuntimeError(f"Unexpected 0x0.st response: {url[:200]}")
+    return url
+
+
 def _upload_to_temp_host(file_path: Path) -> str:
-    """Upload MP4 to litterbox.catbox.moe (1h) with fallback to catbox.moe."""
+    """Upload MP4 to uguu.se, tmpfiles.org (/dl/), or 0x0.st and verify direct MP4 link."""
     hosts = [
-        (
-            "litterbox.catbox.moe",
-            "https://litterbox.catbox.moe/resources/internals/api.php",
-            {"reqtype": "fileupload", "time": "1h"},
-        ),
-        (
-            "catbox.moe",
-            "https://catbox.moe/user/api.php",
-            {"reqtype": "fileupload"},
-        ),
+        ("uguu.se", _upload_uguu),
+        ("tmpfiles.org", _upload_tmpfiles),
+        ("0x0.st", _upload_0x0),
     ]
 
     last_exc: Exception | None = None
-    for name, endpoint, form_data in hosts:
+    for name, uploader_fn in hosts:
         try:
             logger.info("Uploading %s to %s for Make.com webhook...", file_path.name, name)
-            with file_path.open("rb") as fh:
-                resp = requests.post(
-                    endpoint,
-                    data=form_data,
-                    files={"fileToUpload": (file_path.name, fh, "video/mp4")},
-                    timeout=120,
-                )
-            resp.raise_for_status()
-            direct_url = resp.text.strip()
-            if not direct_url.startswith("http"):
-                raise RuntimeError(f"Unexpected {name} response: {direct_url}")
+            direct_url = uploader_fn(file_path)
             _verify_direct_mp4_url(direct_url)
             logger.info("Verified direct MP4 URL (%s): %s", name, direct_url)
             return direct_url
