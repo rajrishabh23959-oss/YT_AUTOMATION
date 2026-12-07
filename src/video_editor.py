@@ -11,7 +11,7 @@ from pathlib import Path
 
 from src.clip_selector import ClipCandidate
 from src.transcriber import TranscriptResult, TranscriptWord
-from src.voiceover import generate_voiceover
+from src.voiceover import VoiceoverTrack, generate_voiceover
 
 logger = logging.getLogger(__name__)
 
@@ -407,4 +407,100 @@ def render_short_clip(
         if proc.returncode != 0:
             raise RuntimeError(f"FFmpeg Short rendering failed:\n{proc.stderr}")
 
+    return output_path
+
+
+def render_faceless_short(
+    scene_assets: list[tuple[Path, VoiceoverTrack]],
+    topic_id: str,
+    title: str,
+    output_dir: Path,
+) -> Path:
+    """Assemble multi-scene Pexels B-roll + edge-tts voiceovers + Hormozi captions (<20MB)."""
+    if not scene_assets:
+        raise ValueError("scene_assets cannot be empty.")
+
+    output_dir.mkdir(parents=True, exist_ok=True)
+    slug = _slugify(title)
+    output_path = output_dir / f"{topic_id}_{slug}.mp4"
+
+    with tempfile.TemporaryDirectory(prefix="yt_faceless_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        ass_file = tmp_dir / "subtitles.ass"
+
+        all_cues: list[tuple[float, float, str]] = []
+        offset = 0.0
+        for _, vo in scene_assets:
+            all_cues.extend(_words_to_hormozi_events(vo.words, offset, vo.duration))
+            offset += vo.duration
+        _write_ass_file(ass_file, all_cues)
+
+        cmd: list[str] = ["ffmpeg", "-y"]
+        filter_parts: list[str] = []
+        v_labels: list[str] = []
+        a_labels: list[str] = []
+
+        n = len(scene_assets)
+        for idx, (clip_path, vo) in enumerate(scene_assets):
+            dur = max(0.5, vo.duration)
+            # Video input idx (looped so shorter stock clips never freeze/cut early)
+            cmd.extend(["-stream_loop", "-1", "-t", f"{dur:.3f}", "-i", str(clip_path.resolve())])
+            # Audio input n + idx
+            filter_parts.append(
+                f"[{idx}:v]scale={TARGET_WIDTH}:{TARGET_HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
+                f"crop={TARGET_WIDTH}:{TARGET_HEIGHT},fps=30,setsar=1,setpts=PTS-STARTPTS[v{idx}]"
+            )
+            v_labels.append(f"[v{idx}]")
+
+        for idx, (_, vo) in enumerate(scene_assets):
+            a_idx = n + idx
+            cmd.extend(["-i", str(vo.audio_path.resolve())])
+            filter_parts.append(
+                f"[{a_idx}:a]aformat=sample_rates=44100:channel_layouts=stereo,"
+                f"atrim=0:{max(0.5, vo.duration):.3f},asetpts=PTS-STARTPTS[a{idx}]"
+            )
+            a_labels.append(f"[a{idx}]")
+
+        filter_parts.append(
+            f"{''.join(v_labels)}concat=n={n}:v=1:a=0,ass=subtitles.ass[vout]"
+        )
+        filter_parts.append(
+            f"{''.join(a_labels)}concat=n={n}:v=0:a=1,loudnorm=I=-16:TP=-1.5:LRA=11[aout]"
+        )
+
+        cmd.extend(
+            [
+                "-filter_complex",
+                ";".join(filter_parts),
+                "-map",
+                "[vout]",
+                "-map",
+                "[aout]",
+                "-c:v",
+                "libx264",
+                "-preset",
+                "medium",
+                "-crf",
+                "23",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "128k",
+                "-ar",
+                "44100",
+                "-movflags",
+                "+faststart",
+                str(output_path.resolve()),
+            ]
+        )
+
+        logger.info("Rendering faceless Short '%s' (%d scenes, %.1fs)", title, n, offset)
+        proc = subprocess.run(cmd, cwd=str(tmp_dir), capture_output=True, text=True)
+        if proc.returncode != 0:
+            raise RuntimeError(f"FFmpeg faceless render failed:\n{proc.stderr}")
+
+    size_mb = output_path.stat().st_size / (1024 * 1024)
+    logger.info("Rendered faceless Short: %s (%.2f MB)", output_path.name, size_mb)
     return output_path

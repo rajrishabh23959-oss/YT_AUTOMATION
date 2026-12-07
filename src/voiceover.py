@@ -67,7 +67,7 @@ def generate_voiceover(
     text: str,
     output_mp3: Path,
     voice: str = "hi-IN-MadhurNeural",
-    rate: str = "+8%",
+    rate: str = "+10%",
 ) -> VoiceoverTrack:
     """Synthesize `text` to `output_mp3` via `edge-tts` and measure exact duration."""
     cleaned = " ".join((text or "").strip().split())

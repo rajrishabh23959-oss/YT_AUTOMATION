@@ -39,6 +39,8 @@ class Config:
     token_path: Path
 
     groq_api_key: str
+    pexels_api_key: str
+    niche_topics: str
     upload_slots_ist: tuple[str, ...]
     timezone: str
     max_daily_uploads: int
@@ -124,6 +126,15 @@ def load_config(base_dir: Path | None = None, require_groq_key: bool = True) -> 
             "Set a valid GROQ_API_KEY in .env."
         )
 
+    pexels_api_key = os.getenv("PEXELS_API_KEY", "").strip()
+    niche_topics = (
+        os.getenv(
+            "NICHE_TOPICS",
+            "AI tools, tech secrets, psychology facts, money habits, productivity hacks",
+        ).strip()
+        or "AI tools, tech secrets, psychology facts, money habits, productivity hacks"
+    )
+
     raw_slots = os.getenv("UPLOAD_SLOTS_IST", "09:00,12:30,16:00,19:00,21:30")
     upload_slots_ist = _parse_slots(raw_slots)
 
@@ -191,6 +202,8 @@ def load_config(base_dir: Path | None = None, require_groq_key: bool = True) -> 
         client_secret_path=credentials_dir / "client_secret.json",
         token_path=credentials_dir / "token.json",
         groq_api_key=groq_api_key,
+        pexels_api_key=pexels_api_key,
+        niche_topics=niche_topics,
         upload_slots_ist=upload_slots_ist,
         timezone=timezone,
         max_daily_uploads=max_daily_uploads,

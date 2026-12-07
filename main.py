@@ -8,6 +8,7 @@ import logging
 import shutil
 import signal
 import sys
+import tempfile
 import time
 from datetime import datetime, timezone
 from pathlib import Path
@@ -17,16 +18,18 @@ from src.clip_selector import select_viral_clips
 from src.config import Config, check_ffmpeg, load_config, setup_logging
 from src.db import StateDB
 from src.downloader import download_urls, process_links_file, read_links_file
+from src.pexels_fetcher import fetch_pexels_portrait_clip
 from src.scheduler import UploadScheduler, calculate_next_available_slot
+from src.script_generator import generate_viral_script, save_processed_topic
 from src.thumbnail_generator import generate_thumbnail
 from src.transcriber import transcribe_video
-from src.video_editor import render_short_clip
+from src.video_editor import render_faceless_short, render_short_clip
 from src.video_finder import (
-    discover_next_video,
     extract_youtube_id,
     load_processed_ids,
     save_processed_id,
 )
+from src.voiceover import VoiceoverTrack, generate_voiceover
 
 VIDEO_EXTENSIONS = {".mp4", ".mkv", ".mov"}
 logger = logging.getLogger("yt_automation.main")
@@ -159,6 +162,7 @@ def run_dry_run(config: Config, db: StateDB) -> int:
     print(f"IST slots        : {', '.join(config.upload_slots_ist)} ({config.timezone})")
     print(f"Max daily uploads: {config.max_daily_uploads}")
     print(f"Groq API key     : {'CONFIGURED' if config.groq_api_key and config.groq_api_key != 'your_groq_api_key_here' else 'NOT SET (set GROQ_API_KEY in .env)'}")
+    print(f"Pexels API key   : {'CONFIGURED' if config.pexels_api_key else 'NOT SET (set PEXELS_API_KEY in .env)'}")
     print(f"YouTube token    : {'PRESENT' if config.token_path.exists() else 'MISSING (run python auth_setup.py)'}")
     print(f"FFmpeg status    : {'OK (' + ffmpeg_msg + ')' if ffmpeg_ok else 'MISSING'}")
     if not ffmpeg_ok:
@@ -225,7 +229,7 @@ def _cleanup_media_dirs(config: Config) -> None:
 
 
 def run_auto_daily(config: Config, db: StateDB, scheduler: UploadScheduler) -> int:
-    """Stateless cloud runner for GitHub Actions: discover, clip, upload/schedule, and clean up."""
+    """Stateless cloud runner: generate 1 original Faceless Short (Groq + Pexels + edge-tts) and upload."""
     tz = ZoneInfo(config.timezone)
     today_ist = datetime.now(timezone.utc).astimezone(tz).strftime("%Y-%m-%d")
     today_count = db.get_daily_slot_count(today_ist)
@@ -240,41 +244,66 @@ def run_auto_daily(config: Config, db: StateDB, scheduler: UploadScheduler) -> i
         return 0
 
     logger.info(
-        "--auto-daily: %d/%d Shorts scheduled for %s; discovering fresh video (%s mode)...",
-        today_count,
-        config.max_daily_uploads,
-        today_ist,
-        config.discovery_mode,
+        "--auto-daily: generating 1 original Faceless Short (niches='%s', voice=%s)",
+        config.niche_topics,
+        config.tts_voice,
     )
-    candidate = discover_next_video(config, db)
-    if not candidate:
-        logger.warning("--auto-daily: No unprocessed long-form videos found.")
-        return 0
-
-    logger.info(
-        "Discovered video: '%s' (%s, %ds)",
-        candidate.title,
-        candidate.url,
-        candidate.duration_sec,
+    script = generate_viral_script(
+        groq_api_key=config.groq_api_key,
+        niche_topics=config.niche_topics,
+        commentary_language=config.commentary_language,
+        processed_ids_path=config.processed_ids_file,
     )
-    downloaded = download_urls([candidate.url], config, db)
-    if downloaded == 0:
-        logger.warning("--auto-daily: Download failed or skipped for %s.", candidate.url)
-        return 0
 
-    processed = process_input_videos(config, db)
+    used_pexels_ids: set[int] = set()
+    scene_assets: list[tuple[Path, VoiceoverTrack]] = []
     uploaded = 0
-    if processed > 0:
-        save_processed_id(config.processed_ids_file, candidate.video_id)
-        uploaded = scheduler.run_schedule_ahead_pass()
+
+    with tempfile.TemporaryDirectory(prefix="yt_daily_") as tmp_str:
+        tmp_dir = Path(tmp_str)
+        for idx, scene in enumerate(script.scenes, start=1):
+            broll_path = fetch_pexels_portrait_clip(
+                query=scene.pexels_query,
+                api_key=config.pexels_api_key,
+                output_path=tmp_dir / f"broll_{idx:02d}.mp4",
+                used_video_ids=used_pexels_ids,
+            )
+            vo_track = generate_voiceover(
+                text=scene.spoken_text,
+                output_mp3=tmp_dir / f"vo_{idx:02d}.mp3",
+                voice=config.tts_voice,
+                rate="+10%",
+            )
+            scene_assets.append((broll_path, vo_track))
+
+        short_path = render_faceless_short(
+            scene_assets=scene_assets,
+            topic_id=script.topic_id,
+            title=script.title,
+            output_dir=config.queue_dir,
+        )
+
+    total_dur = sum(vo.duration for _, vo in scene_assets)
+    db.add_queued_short(
+        source_video_id=None,
+        file_path=str(short_path.resolve()),
+        title=script.title,
+        description=script.description,
+        tags=script.tags,
+        start_time=0.0,
+        end_time=total_dur,
+    )
+
+    uploaded = scheduler.run_schedule_ahead_pass()
+    if uploaded > 0:
+        save_processed_topic(config.processed_ids_file, script.topic_id, script.title)
 
     _cleanup_media_dirs(config)
     logger.info(
-        "--auto-daily complete: processed=%d, uploaded=%d, saved ID %s to %s",
-        processed,
+        "--auto-daily complete: topic='%s' (%s), uploaded=%d",
+        script.title,
+        script.topic_id,
         uploaded,
-        candidate.video_id,
-        config.processed_ids_file.name,
     )
     return 0
 

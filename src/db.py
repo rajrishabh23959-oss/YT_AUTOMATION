@@ -200,7 +200,7 @@ class StateDB:
 
     def add_queued_short(
         self,
-        source_video_id: int,
+        source_video_id: int | None,
         file_path: str,
         title: str,
         description: str,

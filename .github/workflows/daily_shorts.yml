@@ -35,13 +35,11 @@ jobs:
         run: |
           python -m pip install --upgrade pip
           pip install -r requirements.txt
-          pip install --upgrade yt-dlp
 
-      - name: Decode YouTube OAuth credentials and cookies
+      - name: Decode YouTube OAuth credentials (optional fallback)
         env:
           YOUTUBE_CLIENT_SECRET_B64: ${{ secrets.YOUTUBE_CLIENT_SECRET_B64 }}
           YOUTUBE_TOKEN_B64: ${{ secrets.YOUTUBE_TOKEN_B64 }}
-          YOUTUBE_COOKIES_B64: ${{ secrets.YOUTUBE_COOKIES_B64 }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
         run: |
           mkdir -p credentials
@@ -51,21 +49,17 @@ jobs:
           if [ -n "$YOUTUBE_TOKEN_B64" ]; then
             echo "$YOUTUBE_TOKEN_B64" | base64 -d > credentials/token.json
           fi
-          if [ -n "$YOUTUBE_COOKIES_B64" ]; then
-            echo "$YOUTUBE_COOKIES_B64" | base64 -d > credentials/cookies.txt
-          fi
           if [ -z "$MAKE_WEBHOOK_URL" ] && { [ ! -f credentials/client_secret.json ] || [ ! -f credentials/token.json ]; }; then
-            echo "Missing YOUTUBE_CLIENT_SECRET_B64 / YOUTUBE_TOKEN_B64 (required when MAKE_WEBHOOK_URL is not set)."
+            echo "Missing MAKE_WEBHOOK_URL or YouTube OAuth secrets."
             exit 1
           fi
 
-      - name: Run autonomous Shorts pipeline
+      - name: Run Faceless Viral Shorts pipeline
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
-          NICHE_KEYWORDS: ${{ secrets.NICHE_KEYWORDS || vars.NICHE_KEYWORDS || 'tech gadgets,ai tools,unboxing' }}
-          DISCOVERY_MODE: ${{ vars.DISCOVERY_MODE || 'keywords' }}
-          CREATIVE_COMMONS_ONLY: ${{ vars.CREATIVE_COMMONS_ONLY || 'false' }}
+          NICHE_TOPICS: ${{ vars.NICHE_TOPICS || 'AI tools, tech secrets, psychology facts, money habits, productivity hacks' }}
           COMMENTARY_ENABLED: ${{ vars.COMMENTARY_ENABLED || 'true' }}
           COMMENTARY_LANGUAGE: ${{ vars.COMMENTARY_LANGUAGE || 'Hinglish' }}
           TTS_VOICE: ${{ vars.TTS_VOICE || 'hi-IN-MadhurNeural' }}
@@ -73,8 +67,6 @@ jobs:
           MAX_DAILY_UPLOADS: ${{ vars.MAX_DAILY_UPLOADS || '4' }}
           UPLOAD_MODE: schedule_ahead
           TIMEZONE: Asia/Kolkata
-          TARGET_CLIPS_MIN: '1'
-          TARGET_CLIPS_MAX: '1'
         run: python main.py --auto-daily
 
       - name: Commit updated processed_ids.json
