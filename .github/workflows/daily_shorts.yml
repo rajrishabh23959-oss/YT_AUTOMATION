@@ -57,7 +57,7 @@ jobs:
       - name: Run Faceless Viral Shorts pipeline
         env:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
-          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
           NICHE_TOPICS: ${{ vars.NICHE_TOPICS || 'AI tools, tech secrets, psychology facts, money habits, productivity hacks' }}
           COMMENTARY_ENABLED: ${{ vars.COMMENTARY_ENABLED || 'true' }}

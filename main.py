@@ -18,7 +18,7 @@ from src.clip_selector import select_viral_clips
 from src.config import Config, check_ffmpeg, load_config, setup_logging
 from src.db import StateDB
 from src.downloader import download_urls, process_links_file, read_links_file
-from src.pexels_fetcher import fetch_pexels_portrait_clip
+from src.pixabay_fetcher import fetch_pixabay_clip
 from src.scheduler import UploadScheduler, calculate_next_available_slot
 from src.script_generator import generate_viral_script, save_processed_topic
 from src.thumbnail_generator import generate_thumbnail
@@ -162,7 +162,7 @@ def run_dry_run(config: Config, db: StateDB) -> int:
     print(f"IST slots        : {', '.join(config.upload_slots_ist)} ({config.timezone})")
     print(f"Max daily uploads: {config.max_daily_uploads}")
     print(f"Groq API key     : {'CONFIGURED' if config.groq_api_key and config.groq_api_key != 'your_groq_api_key_here' else 'NOT SET (set GROQ_API_KEY in .env)'}")
-    print(f"Pexels API key   : {'CONFIGURED' if config.pexels_api_key else 'NOT SET (set PEXELS_API_KEY in .env)'}")
+    print(f"Pixabay API key  : {'CONFIGURED' if config.pixabay_api_key else 'NOT SET (set PIXABAY_API_KEY in .env)'}")
     print(f"YouTube token    : {'PRESENT' if config.token_path.exists() else 'MISSING (run python auth_setup.py)'}")
     print(f"FFmpeg status    : {'OK (' + ffmpeg_msg + ')' if ffmpeg_ok else 'MISSING'}")
     if not ffmpeg_ok:
@@ -255,18 +255,18 @@ def run_auto_daily(config: Config, db: StateDB, scheduler: UploadScheduler) -> i
         processed_ids_path=config.processed_ids_file,
     )
 
-    used_pexels_ids: set[int] = set()
+    used_pixabay_ids: set[int] = set()
     scene_assets: list[tuple[Path, VoiceoverTrack]] = []
     uploaded = 0
 
     with tempfile.TemporaryDirectory(prefix="yt_daily_") as tmp_str:
         tmp_dir = Path(tmp_str)
         for idx, scene in enumerate(script.scenes, start=1):
-            broll_path = fetch_pexels_portrait_clip(
+            broll_path = fetch_pixabay_clip(
                 query=scene.pexels_query,
-                api_key=config.pexels_api_key,
+                api_key=config.pixabay_api_key,
                 output_path=tmp_dir / f"broll_{idx:02d}.mp4",
-                used_video_ids=used_pexels_ids,
+                used_video_ids=used_pixabay_ids,
             )
             vo_track = generate_voiceover(
                 text=scene.spoken_text,
