@@ -93,39 +93,58 @@ def upload_thumbnail(youtube: Any, video_id: str, thumbnail_path: Path | None) -
         return False
 
 
-def _upload_to_temp_host(file_path: Path) -> str:
-    """Upload MP4 to tmpfiles.org (direct /dl/ link) with fallback to litterbox.catbox.moe."""
-    try:
-        logger.info("Uploading %s to tmpfiles.org for Make.com webhook...", file_path.name)
-        with file_path.open("rb") as fh:
-            resp = requests.post(
-                "https://tmpfiles.org/api/v1/upload",
-                files={"file": (file_path.name, fh, "video/mp4")},
-                timeout=120,
-            )
-        resp.raise_for_status()
-        payload = resp.json()
-        raw_url = str(payload.get("data", {}).get("url", "")).strip()
-        if raw_url:
-            if "tmpfiles.org/dl/" not in raw_url:
-                raw_url = raw_url.replace("tmpfiles.org/", "tmpfiles.org/dl/", 1)
-            return raw_url
-    except Exception as exc:
-        logger.warning("tmpfiles.org upload failed (%s); falling back to litterbox.catbox.moe", exc)
-
-    logger.info("Uploading %s to litterbox.catbox.moe (1h expiry)...", file_path.name)
-    with file_path.open("rb") as fh:
-        resp = requests.post(
-            "https://litterbox.catbox.moe/resources/internals/api.php",
-            data={"reqtype": "fileupload", "time": "1h"},
-            files={"fileToUpload": (file_path.name, fh, "video/mp4")},
-            timeout=120,
-        )
+def _verify_direct_mp4_url(url: str) -> None:
+    """Verify via HEAD that `url` points to a real MP4 (>100KB, not text/html)."""
+    resp = requests.head(url, allow_redirects=True, timeout=15)
     resp.raise_for_status()
-    direct_url = resp.text.strip()
-    if not direct_url.startswith("http"):
-        raise RuntimeError(f"Unexpected litterbox response: {direct_url}")
-    return direct_url
+    content_type = resp.headers.get("Content-Type", "").lower()
+    content_length = int(resp.headers.get("Content-Length", "0") or 0)
+    if "text/html" in content_type:
+        raise RuntimeError(f"Temp host returned text/html instead of MP4: {url}")
+    if content_length <= 100_000:
+        raise RuntimeError(
+            f"Temp host Content-Length too small ({content_length} bytes) for {url}"
+        )
+
+
+def _upload_to_temp_host(file_path: Path) -> str:
+    """Upload MP4 to litterbox.catbox.moe (1h) with fallback to catbox.moe."""
+    hosts = [
+        (
+            "litterbox.catbox.moe",
+            "https://litterbox.catbox.moe/resources/internals/api.php",
+            {"reqtype": "fileupload", "time": "1h"},
+        ),
+        (
+            "catbox.moe",
+            "https://catbox.moe/user/api.php",
+            {"reqtype": "fileupload"},
+        ),
+    ]
+
+    last_exc: Exception | None = None
+    for name, endpoint, form_data in hosts:
+        try:
+            logger.info("Uploading %s to %s for Make.com webhook...", file_path.name, name)
+            with file_path.open("rb") as fh:
+                resp = requests.post(
+                    endpoint,
+                    data=form_data,
+                    files={"fileToUpload": (file_path.name, fh, "video/mp4")},
+                    timeout=120,
+                )
+            resp.raise_for_status()
+            direct_url = resp.text.strip()
+            if not direct_url.startswith("http"):
+                raise RuntimeError(f"Unexpected {name} response: {direct_url}")
+            _verify_direct_mp4_url(direct_url)
+            logger.info("Verified direct MP4 URL (%s): %s", name, direct_url)
+            return direct_url
+        except Exception as exc:
+            logger.warning("%s upload/verification failed (%s)", name, exc)
+            last_exc = exc
+
+    raise RuntimeError(f"All temporary file hosts failed: {last_exc}")
 
 
 def upload_via_make_webhook(
