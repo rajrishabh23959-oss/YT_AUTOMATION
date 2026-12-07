@@ -141,7 +141,7 @@ def generate_viral_script(
         "- Final Scene (Punchline + Comment Bait): Hilarious final twist + a comment-triggering question (e.g. 'आप होते तो क्या खरीदते? कमेंट करो!').\n\n"
         "STRICT OUTPUT RULES:\n"
         "1. NEVER repeat any previously covered scenario or title.\n"
-        "2. Generate 6 to 7 scenes (~95-125 total spoken words).\n"
+        "2. Generate EXACTLY 5 scenes (~85-115 total spoken words).\n"
         "3. `spoken_text`: Write in natural, expressive Hindi using Devanagari script so Hindi TTS (hi-IN-MadhurNeural) pronounces every word naturally and punchily.\n"
         "4. `image_prompt`: Write in English. EVERY scene's image_prompt MUST start with:\n"
         f"   \"{SHERU_CHARACTER_PREFIX}, <scene-specific action and dramatic Indian/luxury setting>, {SHERU_STYLE_SUFFIX}\"\n"
@@ -150,7 +150,7 @@ def generate_viral_script(
         "   - \"title\": catchy Hinglish title STRICTLY under 60 chars including #sherubhai #shorts\n"
         "   - \"description\": 2-line story hook + #sherubhai #sherubhaistory #sherubhaiai #shorts #comedy #viral\n"
         "   - \"tags\": comma-separated keyword string\n"
-        "   - \"scenes\": array of 6-7 objects with \"spoken_text\" and \"image_prompt\"\n"
+        "   - \"scenes\": array of 5 objects with \"spoken_text\" and \"image_prompt\"\n"
     )
 
     user_prompt = (
@@ -195,7 +195,7 @@ def generate_viral_script(
         raise ValueError("Groq script JSON must contain at least 4 scenes.")
 
     scenes: list[ScriptScene] = []
-    for item in raw_scenes[:7]:
+    for item in raw_scenes[:5]:
         if not isinstance(item, dict):
             continue
         spoken = " ".join(str(item.get("spoken_text", "")).strip().split())
