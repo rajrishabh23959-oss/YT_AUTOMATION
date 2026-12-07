@@ -17,6 +17,7 @@ from googleapiclient.errors import HttpError
 
 from src.config import Config
 from src.db import StateDB
+from src.downloader import build_ytdlp_base_opts
 from src.youtube_uploader import get_authenticated_service
 
 logger = logging.getLogger(__name__)
@@ -89,7 +90,12 @@ def _is_valid_duration(duration: int | float | None, config: Config) -> bool:
 
 def _probe_video_ytdlp(url: str) -> tuple[str, str, int] | None:
     """Probe video ID, title, and duration without downloading."""
-    opts: dict[str, Any] = {"quiet": True, "no_warnings": True, "skip_download": True}
+    opts: dict[str, Any] = {
+        **build_ytdlp_base_opts(),
+        "quiet": True,
+        "no_warnings": True,
+        "skip_download": True,
+    }
     try:
         with yt_dlp.YoutubeDL(opts) as ydl:
             info = ydl.extract_info(url, download=False)
@@ -171,6 +177,7 @@ def _discover_from_channels(
             target_url = f"{target_url}/videos"
         logger.info("Scanning channel uploads via yt-dlp: %s", target_url)
         opts: dict[str, Any] = {
+            **build_ytdlp_base_opts(),
             "extract_flat": True,
             "playlistend": 10,
             "quiet": True,
@@ -270,6 +277,7 @@ def _discover_from_keywords(
         # Zero-scope fallback using yt-dlp search
         query = f"ytsearch15:{keyword}"
         opts: dict[str, Any] = {
+            **build_ytdlp_base_opts(),
             "extract_flat": True,
             "quiet": True,
             "no_warnings": True,

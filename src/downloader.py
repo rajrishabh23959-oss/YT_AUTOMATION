@@ -31,10 +31,24 @@ def read_links_file(links_path: Path) -> list[str]:
     return urls
 
 
-def download_video_mp4(url: str, output_dir: Path) -> Path:
+def build_ytdlp_base_opts(cookies_path: Path | None = None) -> dict[str, Any]:
+    """Return shared yt-dlp options with optional `credentials/cookies.txt` and player_client."""
+    opts: dict[str, Any] = {
+        "extractor_args": {"youtube": {"player_client": ["web", "android"]}},
+    }
+    cookie_file = cookies_path or Path("credentials/cookies.txt")
+    if cookie_file.exists():
+        opts["cookiefile"] = str(cookie_file)
+    return opts
+
+
+def download_video_mp4(
+    url: str, output_dir: Path, cookies_path: Path | None = None
+) -> Path:
     """Download `url` as an MP4 into `output_dir` using `yt-dlp`."""
     output_dir.mkdir(parents=True, exist_ok=True)
     ydl_opts: dict[str, Any] = {
+        **build_ytdlp_base_opts(cookies_path),
         "format": (
             "bestvideo[height<=1080][ext=mp4]+bestaudio[ext=m4a]/"
             "bestvideo[height<=1080]+bestaudio/"
@@ -74,8 +88,9 @@ def download_urls(urls: list[str], config: Config, db: StateDB) -> int:
             continue
 
         url_id = db.register_download_url(url)
+        cookies_file = config.credentials_dir / "cookies.txt"
         try:
-            mp4_path = download_video_mp4(url, config.input_dir)
+            mp4_path = download_video_mp4(url, config.input_dir, cookies_path=cookies_file)
             db.mark_url_downloaded(url_id, str(mp4_path.resolve()))
             logger.info("Downloaded %s -> %s", url, mp4_path.name)
             downloaded_count += 1

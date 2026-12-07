@@ -36,10 +36,11 @@ jobs:
           python -m pip install --upgrade pip
           pip install -r requirements.txt
 
-      - name: Decode YouTube OAuth credentials
+      - name: Decode YouTube OAuth credentials and cookies
         env:
           YOUTUBE_CLIENT_SECRET_B64: ${{ secrets.YOUTUBE_CLIENT_SECRET_B64 }}
           YOUTUBE_TOKEN_B64: ${{ secrets.YOUTUBE_TOKEN_B64 }}
+          YOUTUBE_COOKIES_B64: ${{ secrets.YOUTUBE_COOKIES_B64 }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
         run: |
           mkdir -p credentials
@@ -48,6 +49,9 @@ jobs:
           fi
           if [ -n "$YOUTUBE_TOKEN_B64" ]; then
             echo "$YOUTUBE_TOKEN_B64" | base64 -d > credentials/token.json
+          fi
+          if [ -n "$YOUTUBE_COOKIES_B64" ]; then
+            echo "$YOUTUBE_COOKIES_B64" | base64 -d > credentials/cookies.txt
           fi
           if [ -z "$MAKE_WEBHOOK_URL" ] && { [ ! -f credentials/client_secret.json ] || [ ! -f credentials/token.json ]; }; then
             echo "Missing YOUTUBE_CLIENT_SECRET_B64 / YOUTUBE_TOKEN_B64 (required when MAKE_WEBHOOK_URL is not set)."

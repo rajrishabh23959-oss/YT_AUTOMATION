@@ -9,6 +9,7 @@ env/
 # Environment & Secrets
 .env
 credentials/
+credentials/cookies.txt
 
 # Runtime State & Media
 state.db
