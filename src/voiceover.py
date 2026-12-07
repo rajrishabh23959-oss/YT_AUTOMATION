@@ -1,17 +1,25 @@
-"""Neural TTS voiceover generator using Microsoft Edge TTS (`edge-tts`)."""
+"""Neural TTS voiceover generator using `edge-tts` with retries and `gTTS` fallback."""
 
 from __future__ import annotations
 
 import asyncio
 import logging
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
 import edge_tts
+from gtts import gTTS
 
 from src.transcriber import TranscriptWord, probe_duration
 
 logger = logging.getLogger(__name__)
+
+FALLBACK_VOICES = (
+    "hi-IN-MadhurNeural",
+    "hi-IN-SwaraNeural",
+    "en-IN-PrabhatNeural",
+)
 
 
 @dataclass(frozen=True)
@@ -24,7 +32,7 @@ class VoiceoverTrack:
 
 
 async def _synthesize_async(
-    text: str, output_mp3: Path, voice: str, rate: str = "+8%"
+    text: str, output_mp3: Path, voice: str, rate: str = "+10%"
 ) -> list[TranscriptWord]:
     communicate = edge_tts.Communicate(text=text, voice=voice, rate=rate)
     words: list[TranscriptWord] = []
@@ -69,22 +77,47 @@ def generate_voiceover(
     voice: str = "hi-IN-MadhurNeural",
     rate: str = "+10%",
 ) -> VoiceoverTrack:
-    """Synthesize `text` to `output_mp3` via `edge-tts` and measure exact duration."""
+    """Synthesize `text` via `edge-tts` (with 3x retries & voice fallbacks) or `gTTS`."""
     cleaned = " ".join((text or "").strip().split())
     if not cleaned:
         raise ValueError("Voiceover text cannot be empty.")
 
     output_mp3.parent.mkdir(parents=True, exist_ok=True)
-    words = asyncio.run(_synthesize_async(cleaned, output_mp3, voice=voice, rate=rate))
-    duration = probe_duration(output_mp3)
-    if not words:
-        words = _fallback_word_timings(cleaned, duration)
+    voice_chain = list(dict.fromkeys([voice, *FALLBACK_VOICES]))
 
-    logger.debug(
-        "Synthesized voiceover (%s, %.2fs, %d words): %s",
-        voice,
-        duration,
-        len(words),
-        output_mp3.name,
-    )
+    for candidate_voice in voice_chain:
+        for attempt in range(1, 4):
+            try:
+                words = asyncio.run(
+                    _synthesize_async(cleaned, output_mp3, voice=candidate_voice, rate=rate)
+                )
+                if output_mp3.exists() and output_mp3.stat().st_size > 0:
+                    duration = probe_duration(output_mp3)
+                    if not words:
+                        words = _fallback_word_timings(cleaned, duration)
+                    logger.debug(
+                        "Synthesized voiceover (%s, %.2fs, %d words): %s",
+                        candidate_voice,
+                        duration,
+                        len(words),
+                        output_mp3.name,
+                    )
+                    return VoiceoverTrack(audio_path=output_mp3, duration=duration, words=words)
+            except Exception as exc:
+                logger.warning(
+                    "edge-tts failed (voice=%s, attempt=%d/3): %s",
+                    candidate_voice,
+                    attempt,
+                    exc,
+                )
+                output_mp3.unlink(missing_ok=True)
+                if attempt < 3:
+                    time.sleep(2)
+
+    # Final fallback: gTTS
+    lang = "hi" if "hi-" in voice.lower() else "en"
+    logger.warning("All edge-tts attempts failed; falling back to gTTS (lang=%s).", lang)
+    gTTS(text=cleaned, lang=lang, slow=False).save(str(output_mp3))
+    duration = probe_duration(output_mp3)
+    words = _fallback_word_timings(cleaned, duration)
     return VoiceoverTrack(audio_path=output_mp3, duration=duration, words=words)
