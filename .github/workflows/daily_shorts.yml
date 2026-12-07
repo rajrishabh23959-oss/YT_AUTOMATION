@@ -59,6 +59,8 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
           PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
           MAKE_WEBHOOK_URL: ${{ secrets.MAKE_WEBHOOK_URL }}
+          MEDIA_REPO_TOKEN: ${{ secrets.MEDIA_REPO_TOKEN }}
+          MEDIA_REPO: ${{ vars.MEDIA_REPO || 'rajrishabh23959-oss/yt-shorts-cdn' }}
           NICHE_TOPICS: ${{ vars.NICHE_TOPICS || 'AI tools, tech secrets, psychology facts, money habits, productivity hacks' }}
           COMMENTARY_ENABLED: ${{ vars.COMMENTARY_ENABLED || 'true' }}
           COMMENTARY_LANGUAGE: ${{ vars.COMMENTARY_LANGUAGE || 'Hinglish' }}

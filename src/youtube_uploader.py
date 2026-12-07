@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import os
 import random
 import time
 from pathlib import Path
@@ -165,8 +166,71 @@ def _upload_0x0(file_path: Path) -> str:
     return url
 
 
+def _upload_to_github_release(file_path: Path, token: str, media_repo: str) -> str:
+    """Upload `file_path` as `short.mp4` on the `latest` release of `media_repo`."""
+    api_base = f"https://api.github.com/repos/{media_repo}"
+    headers = {
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+    }
+
+    logger.info("Fetching/creating 'latest' release on %s...", media_repo)
+    rel_resp = requests.get(f"{api_base}/releases/tags/latest", headers=headers, timeout=30)
+    if rel_resp.status_code == 404:
+        rel_resp = requests.post(
+            f"{api_base}/releases",
+            headers=headers,
+            json={
+                "tag_name": "latest",
+                "name": "Latest Short",
+                "body": "Automated YouTube Shorts media relay.",
+                "draft": False,
+                "prerelease": False,
+            },
+            timeout=30,
+        )
+    rel_resp.raise_for_status()
+    release = rel_resp.json()
+
+    for asset in release.get("assets", []) or []:
+        if asset.get("name") == "short.mp4":
+            asset_id = asset["id"]
+            logger.info("Deleting existing short.mp4 asset (id=%s)...", asset_id)
+            del_resp = requests.delete(
+                f"{api_base}/releases/assets/{asset_id}",
+                headers=headers,
+                timeout=30,
+            )
+            del_resp.raise_for_status()
+
+    upload_url_raw = str(release["upload_url"]).split("{", 1)[0]
+    upload_headers = {**headers, "Content-Type": "video/mp4"}
+    logger.info("Uploading %s as short.mp4 to %s release...", file_path.name, media_repo)
+    with file_path.open("rb") as fh:
+        up_resp = requests.post(
+            f"{upload_url_raw}?name=short.mp4",
+            headers=upload_headers,
+            data=fh,
+            timeout=180,
+        )
+    up_resp.raise_for_status()
+    download_url = str(up_resp.json().get("browser_download_url", "")).strip()
+    if not download_url.startswith("http"):
+        raise RuntimeError(f"GitHub Release upload missing browser_download_url: {up_resp.text[:200]}")
+
+    _verify_direct_mp4_url(download_url)
+    logger.info("Verified GitHub Release MP4 URL: %s", download_url)
+    return download_url
+
+
 def _upload_to_temp_host(file_path: Path) -> str:
-    """Upload MP4 to uguu.se, tmpfiles.org (/dl/), or 0x0.st and verify direct MP4 link."""
+    """Upload MP4 to GitHub Release CDN (if MEDIA_REPO_TOKEN set) or temp host fallback."""
+    media_token = os.getenv("MEDIA_REPO_TOKEN", "").strip()
+    media_repo = os.getenv("MEDIA_REPO", "rajrishabh23959-oss/yt-shorts-cdn").strip() or "rajrishabh23959-oss/yt-shorts-cdn"
+    if media_token:
+        return _upload_to_github_release(file_path, media_token, media_repo)
+
     hosts = [
         ("uguu.se", _upload_uguu),
         ("tmpfiles.org", _upload_tmpfiles),
