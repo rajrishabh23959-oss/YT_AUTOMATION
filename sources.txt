@@ -1,0 +1,10 @@
+# Add YouTube channel URLs, @handles, or UC... channel IDs (one per line)
+# Example:
+# https://www.youtube.com/@mkbhd
+https://www.youtube.com/@HindiFairyTales
+https://www.youtube.com/@GoldminesTelefilms
+https://www.youtube.com/@SetIndia
+https://www.youtube.com/@ShemarooHindi
+https://www.youtube.com/@setindia
+https://www.youtube.com/@MrBeastGaming
+# UCBJycsmduvYEL83R_U4JriQ
