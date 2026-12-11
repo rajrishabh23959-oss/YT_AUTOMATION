@@ -103,17 +103,19 @@ BROWSER_HEADERS = {
 
 
 def _verify_direct_mp4_url(url: str) -> None:
-    """Verify via HEAD that `url` points to a real MP4 (>100KB, not text/html)."""
-    resp = requests.head(url, headers=BROWSER_HEADERS, allow_redirects=True, timeout=15)
-    resp.raise_for_status()
-    content_type = resp.headers.get("Content-Type", "").lower()
-    content_length = int(resp.headers.get("Content-Length", "0") or 0)
-    if "text/html" in content_type:
-        raise RuntimeError(f"Temp host returned text/html instead of MP4: {url}")
-    if content_length <= 100_000:
-        raise RuntimeError(
-            f"Temp host Content-Length too small ({content_length} bytes) for {url}"
-        )
+    """Verify via streaming GET (0 bytes read) that `url` is a real MP4 (>100KB, not text/html)."""
+    with requests.get(
+        url, headers=BROWSER_HEADERS, stream=True, allow_redirects=True, timeout=15
+    ) as resp:
+        resp.raise_for_status()
+        content_type = resp.headers.get("Content-Type", "").lower()
+        content_length = int(resp.headers.get("Content-Length", "0") or 0)
+        if "text/html" in content_type:
+            raise RuntimeError(f"Temp host returned text/html instead of MP4: {url}")
+        if content_length <= 100_000:
+            raise RuntimeError(
+                f"Temp host Content-Length too small ({content_length} bytes) for {url}"
+            )
 
 
 def _upload_uguu(file_path: Path) -> str:
@@ -166,6 +168,13 @@ def _upload_0x0(file_path: Path) -> str:
     return url
 
 
+def _raise_for_github_status(resp: requests.Response, action: str) -> None:
+    if resp.status_code >= 400:
+        raise RuntimeError(
+            f"GitHub API {action} failed ({resp.status_code}): {resp.text[:500]}"
+        )
+
+
 def _upload_to_github_release(file_path: Path, token: str, media_repo: str) -> str:
     """Upload `file_path` as `short.mp4` on the `latest` release of `media_repo`."""
     api_base = f"https://api.github.com/repos/{media_repo}"
@@ -178,19 +187,33 @@ def _upload_to_github_release(file_path: Path, token: str, media_repo: str) -> s
     logger.info("Fetching/creating 'latest' release on %s...", media_repo)
     rel_resp = requests.get(f"{api_base}/releases/tags/latest", headers=headers, timeout=30)
     if rel_resp.status_code == 404:
+        release_payload = {
+            "tag_name": "latest",
+            "name": "Latest Short",
+            "body": "Automated YouTube Shorts media relay.",
+            "draft": False,
+            "prerelease": False,
+        }
         rel_resp = requests.post(
-            f"{api_base}/releases",
-            headers=headers,
-            json={
-                "tag_name": "latest",
-                "name": "Latest Short",
-                "body": "Automated YouTube Shorts media relay.",
-                "draft": False,
-                "prerelease": False,
-            },
-            timeout=30,
+            f"{api_base}/releases", headers=headers, json=release_payload, timeout=30
         )
-    rel_resp.raise_for_status()
+        # If the media repo is completely empty (no commits yet), initialize README.md first
+        if rel_resp.status_code == 422:
+            logger.info("Initializing empty media repo %s with README.md...", media_repo)
+            init_resp = requests.put(
+                f"{api_base}/contents/README.md",
+                headers=headers,
+                json={
+                    "message": "Initialize media relay repo",
+                    "content": "IyBZVCBTaG9ydHMgQ0ROCg==",
+                },
+                timeout=30,
+            )
+            _raise_for_github_status(init_resp, "initialize README.md")
+            rel_resp = requests.post(
+                f"{api_base}/releases", headers=headers, json=release_payload, timeout=30
+            )
+    _raise_for_github_status(rel_resp, "get/create release 'latest'")
     release = rel_resp.json()
 
     for asset in release.get("assets", []) or []:
@@ -202,7 +225,7 @@ def _upload_to_github_release(file_path: Path, token: str, media_repo: str) -> s
                 headers=headers,
                 timeout=30,
             )
-            del_resp.raise_for_status()
+            _raise_for_github_status(del_resp, f"delete asset {asset_id}")
 
     upload_url_raw = str(release["upload_url"]).split("{", 1)[0]
     upload_headers = {**headers, "Content-Type": "video/mp4"}
@@ -214,7 +237,7 @@ def _upload_to_github_release(file_path: Path, token: str, media_repo: str) -> s
             data=fh,
             timeout=180,
         )
-    up_resp.raise_for_status()
+    _raise_for_github_status(up_resp, "upload short.mp4 asset")
     download_url = str(up_resp.json().get("browser_download_url", "")).strip()
     if not download_url.startswith("http"):
         raise RuntimeError(f"GitHub Release upload missing browser_download_url: {up_resp.text[:200]}")
